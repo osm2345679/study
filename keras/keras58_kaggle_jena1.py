@@ -11,7 +11,8 @@ import pandas as pd
 import numpy as np
 import datetime
 import time
-
+import os
+os.environ['TF_GPU_ALLOCATOR'] = 'cuda_malloc_async'
 
 #1. 데이터
 
@@ -29,7 +30,7 @@ path = './_data/kaggle_jena/'
 dataset = pd.read_csv(path + 'jena_climate_2009_2016.csv', index_col=0)
 
 # print(type(dataset))    # <class 'pandas.core.frame.DataFrame'>
-# print(dataset.shape)    # (420551, 15)
+# print(dataset.shape)    # (420551, 14)
 # print(dataset[:3])
 #                      p (mbar)  T (degC)  Tpot (K)  Tdew (degC)  rh (%)  VPmax (mbar)  VPact (mbar)  VPdef (mbar)  sh (g/kg)  H2OC (mmol/mol)  rho (g/m**3)  wv (m/s)  max. wv (m/s)  wd (deg)
 # Date Time                                                                                                                                                                                    
@@ -39,21 +40,19 @@ dataset = pd.read_csv(path + 'jena_climate_2009_2016.csv', index_col=0)
 
 
 # Split pred data and y
-# arr_dataset = np.array(dataset)
-print(dataset.shape)
-print(np.array(dataset).shape)   # (144, 14)
-print(dataset[0][13])
-exit()
-y_dataset = arr_dataset[:, -1]
+arr_dataset = np.array(dataset)
+y_dataset = arr_dataset[:, 1]
 # print(y_dataset.shape)  # (420551,)
-# print(y_dataset[:3])    # [152.3 136.1 171.6]
+# print(y_dataset[:3])    # [-8.02 -8.41 -8.51]
 
+dataset = dataset.drop(['T (degC)'], axis=1)  # drop y
+
+arr_dataset = np.array(dataset)
 pred_dataset = arr_dataset[-size:]
-# print(pred_dataset.shape)   # (144, 14)
+print(pred_dataset.shape)   # (144, 13)
 
-arr_dataset = arr_dataset[:-size, :-1]
-# print(arr_dataset.shape)    # (420407, 13)
-
+arr_dataset = arr_dataset[:-size]
+print(arr_dataset.shape)    # (420407, 13)
 
 # Split for time series data
 def split_x(dataset, size):
@@ -63,16 +62,25 @@ def split_x(dataset, size):
         aaa.append(subset)
     return np.array(aaa)
 
+# 사용할 x 먼저 정리
+# 현재 x를 그냥 split하면 마지막 144행은 해당하는 y가 없으므로(정확히는 잘라내서 못 쓰는 상태)
+# 마지막 144을 자르고(마지막 144행까지만 선택하고)
+x = arr_dataset[:-size] # arr_dataset[:-144]
 
-x = split_x(arr_dataset, size)
-# print(x.shape)    # (420264, 144, 13)
+# split함
+x = split_x(x, size)
 
-y = y_dataset[420551-420264:]
-# print(y.shape)  # (420264,)
+# print(x.shape)    # (420120, 144, 13)
 
+# y의 경우 지금 원데이터셋에서 1열만 선택한 상태인데
+# 여기서 첫 144행까지는 해당하는 x가 없고 마지막 144행은 잘라내야 하므로
+y = y_dataset[size:-size]   # y_dataset[144:-144]
+# print(y.shape)  # (420263,)
+
+# 그 이후 split함
 y = split_x(y, size)
-print(y.shape)  # (420121, 144)
-exit()
+# print(y.shape)  # (420120, 144)
+# exit()
 
 # Data split
 x_train, x_test, y_train, y_test = train_test_split(
@@ -82,51 +90,70 @@ x_train, x_test, y_train, y_test = train_test_split(
     shuffle=True
 )
 
-# print(x_train.shape, y_train.shape) # (336211, 144, 13) (336211,)
-# print(x_test.shape, y_test.shape)   # (84053, 144, 13) (84053,)
-
+# print(x_train.shape, y_train.shape) # (336096, 144, 13) (336096, 144)
+# print(x_test.shape, y_test.shape)   # (84024, 144, 13) (84024, 144)
+# exit()
 
 # Scaling
+# sklearn의 scaler들이 2차원 배열을 입력받아서 현재 데이터는 3차원이라 그대로는 못 넣음
+# reshape
+x_train = x_train.reshape(-1, 13)
+x_test = x_test.reshape(-1,13)
+# print(x_train.shape, x_test.shape)  # (48397824, 13) (12099456, 13)
+
+# scaling
 # scaler = MinMaxScaler()
-# x_train = scaler.fit_transform(x_train, x_train)
-# x_test = scaler.transform(x_test)
+scaler = StandardScaler()
+x_train = scaler.fit_transform(x_train, x_train)
+x_test = scaler.transform(x_test)
+
+# scaling 했으니 다시 3차원으로 reshape
+x_train = x_train.reshape(-1, 144, 13)
+x_test = x_test.reshape(-1, 144, 13)
+# print(x_train.shape, x_test.shape)  # (336096, 144, 13) (84024, 144, 13)
+
+# exit()
 
 #2. 모델 구성
+# model = Sequential()
+# model.add(LSTM(units=100, input_shape=(144, 13)))    # (N, 144, 13) -> (144, 13)
+# model.add(Dense(200, activation='relu'))
+# model.add(Dense(200, activation='relu'))
+# model.add(Dense(200, activation='relu'))
+# model.add(Dense(144))
+
 model = Sequential()
-model.add(LSTM(units=100, input_shape=(144, 13), return_sequences=True))    # (N, 144, 13) -> (144, 13)
-model.add(LSTM(units=200, return_sequences=True))
-model.add(LSTM(units=200, return_sequences=True))
-model.add(Flatten())
-model.add(Dense(100, activation='relu'))
-model.add(Dense(100, activation='relu'))
-model.add(Dense(10))
-model.add(Dense(1))
+model.add(LSTM(units=100, input_shape=(144, 13), dropout=0.2))    # (N, 144, 13) -> (144, 13)
+model.add(Dense(200, activation='relu'))
+model.add(Dense(200, activation='relu'))
+model.add(Dense(200, activation='relu'))
+model.add(Dense(144))
 
 #3. 컴파일, 훈련
 es = EarlyStopping(
     monitor='val_loss',
     mode='min',
-    patience=50,
+    patience=5,
     verbose=1,
     restore_best_weights=True
 )
-path = './_save/keras58/'
+filepath = './_save/keras58/'
 date = datetime.datetime.now()
 date = date.strftime("%m%d_%H%M")
 filename = '{epoch:04d}-{val_loss:.4f}.keras'
-filepath = "".join([path, "k58_1_", date, "-", filename])
+filepath = "".join([filepath, "k58_1_", date, "-", filename])
 
 mcp = ModelCheckpoint(
     monitor = 'val_loss',
     mode = 'min',
-    verbose = 0,
+    verbose = 1,
     save_best_only = True,
     filepath = filepath
 )
 rlr = ReduceLROnPlateau(
     monitor='val_loss',
     mode='min',
-    patience=50,
+    patience=5,
     verbose=1,
     factor=0.5
 )
@@ -136,7 +163,7 @@ model.compile(loss='mse', optimizer=Adam(learning_rate=learning_rate))
 start_time = time.time()
 model.fit(
     x_train, y_train,
-    epochs=3000,
+    epochs=1000,
     batch_size=512,
     verbose=1,
     validation_split=0.25,
@@ -150,8 +177,9 @@ print("loss : ", results)
 
 
 # Predict scores
+# print(x_test.shape)
 y_pred = model.predict(x_test)
-# print(y_pred.shape) # (84053, 1)
+# print(y_pred.shape) # (84024, 144)
 
 r2 = r2_score(y_test, y_pred)
 print("r2 : ", r2)
@@ -167,24 +195,41 @@ print("rmse : ", rmse)
 
 
 # Predict pred_dataset
+# print(pred_dataset.shape)   # (144, 13)
+
 pred_dataset = split_x(pred_dataset, size)
+# print(pred_dataset.shape)   # (1, 144, 13)
+
 y_pred = model.predict(pred_dataset)
-print("2016-12-31 00:10 ~ 2017-1-1 00:00의 예측값 : ", y_pred)
+# print("2016-12-31 00:10 ~ 2017-1-1 00:00의 예측값 : ", y_pred)
+# print(y_pred.shape) # (1, 144)
 
 print("걸린 시간 : ", round(end_time-start_time, 2), "초")
 
 # 제출
-y_pred.to_csv(path + "submit/" + "submit_" + date + ".csv")
+# to_csv() 함수 사용을 위해 예측결과를 pandas 데이터로 변환
+y_pred = y_pred.reshape(-1) # (1, 144)라서 오류나서 (144,)로 변환
+pd_pred = pd.DataFrame(y_pred, columns=['T (degC)'])
+
+pd_pred.to_csv(path + "submit/" + "submit_" + date + ".csv")
+
+# print(pred_dataset[:,0].shape, pred_dataset[:,-1].shape)    # (144,) (144,)
+# pd_pred = pd.DataFrame(data=(pred_dataset[:,0], pred_dataset[:,-1]), columns=['Date Time', 'wd (deg)'])
+
+# pd_pred.to_csv(path + "submit/" + "submit_.csv")
+
+# exit()
 
 # Results
-# 985/985 [==============================] - 16s 14ms/step - loss: 7820.7085 - val_loss: 7521.9639 - lr: 0.0100
-# 2026-09-29 16:35:02.675892: W tensorflow/core/framework/cpu_allocator_impl.cc:82] Allocation of 2517547968 exceeds 10% of free system memory.
-# 10507/10507 [==============================] - 41s 4ms/step - loss: 7516.0283
-# loss :  7516.0283203125
-# 2627/2627 [==============================] - 10s 3ms/step
-# r2 :  -0.0008309071286696224
-# mse :  7526.704580314724
-# rmse :  86.75658234574898
-# 1/1 [==============================] - 0s 192ms/step
-# 2016-12-31 00:10 ~ 2017-1-1 00:00의 예측값 :  [[126.318634]]
-# 걸린 시간 :  16.7 초
+# Epoch 38: ReduceLROnPlateau reducing learning rate to 0.004999999888241291.
+# 493/493 [==============================] - 7s 15ms/step - loss: 1.0726 - val_loss: 1.1065 - lr: 0.0100
+# Epoch 38: early stopping
+# 2026-09-30 15:56:14.911539: W tensorflow/core/framework/cpu_allocator_impl.cc:82] Allocation of 2516686848 exceeds 10% of free system memory.
+# 10503/10503 [==============================] - 38s 4ms/step - loss: 1.0147
+# loss :  1.0146934986114502
+# 2626/2626 [==============================] - 9s 3ms/step
+# r2 :  0.9848753726334883
+# mse :  1.0676983606939858
+# rmse :  1.0332949049975935
+# 1/1 [==============================] - 0s 8ms/step
+# 걸린 시간 :  276.67 초
