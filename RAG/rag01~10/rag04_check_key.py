@@ -1,11 +1,9 @@
 import os
-key = os.getenv('OPENAI_API_KEY')   # 환경변수 가져오기
 
-if key is None:
-    print("OPEN_API_KEY가 없음")
+# API 키는 환경변수로 관리하며 값이나 일부 문자열을 출력하지 않습니다.
+key = os.getenv("OPENAI_API_KEY")
+
+if not key:
+    print("OPENAI_API_KEY 환경변수가 설정되지 않았습니다.")
 else:
-    print("키 길이 :", len(key))
-    print("키 확인 :", key[:8] + "..." + key[-4:])
-# 키 길이 : 164
-# 키 확인 : REDACTED_KEY_PREFIX...REDACTED_KEY_SUFFIX
-
+    print("OPENAI_API_KEY 환경변수가 설정되어 있습니다.")
